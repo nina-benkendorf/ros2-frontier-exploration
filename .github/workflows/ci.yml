@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  unit-tests:
+    # Core algorithms and scoring are ROS-independent
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install numpy scipy matplotlib pyyaml pytest pillow
+      - name: Core + scoring tests
+        run: |
+          PYTHONPATH=src/frontier_explorer:src/exploration_sim \
+            pytest -q src/frontier_explorer/test src/exploration_sim/test
+      - name: Generated worlds are up to date
+        run: |
+          PYTHONPATH=src/exploration_sim python -m exploration_sim.worldgen --out src/exploration_sim
+          git diff --exit-code -- src/exploration_sim/worlds src/exploration_sim/maps
+
+  colcon-build:
+    runs-on: ubuntu-24.04
+    container: ros:jazzy-ros-base
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: |
+          apt-get update
+          rosdep update
+          rosdep install --from-paths src --ignore-src -y
+      - name: Build
+        shell: bash
+        run: |
+          source /opt/ros/jazzy/setup.bash
+          colcon build --event-handlers console_direct+

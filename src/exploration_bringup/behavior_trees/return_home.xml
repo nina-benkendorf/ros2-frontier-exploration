@@ -1,0 +1,27 @@
+<!--
+  Return to home: precise goal checker and more patient recoveries, because
+  this goal is not optional.
+-->
+<root BTCPP_format="4" main_tree_to_execute="ReturnHome">
+  <BehaviorTree ID="ReturnHome">
+    <RecoveryNode number_of_retries="4" name="HomeRecovery">
+      <PipelineSequence name="PlanAndFollow">
+        <RateController hz="1.0">
+          <ComputePathToPose goal="{goal}" path="{path}" planner_id="GridBased"
+                             error_code_id="{compute_path_error_code}"/>
+        </RateController>
+        <FollowPath path="{path}" controller_id="FollowPath" goal_checker_id="precise_goal_checker"
+                    error_code_id="{follow_path_error_code}"/>
+      </PipelineSequence>
+      <RoundRobin name="Recoveries">
+        <Sequence name="Clear">
+          <ClearEntireCostmap name="ClearLocal" service_name="local_costmap/clear_entirely_local_costmap"/>
+          <ClearEntireCostmap name="ClearGlobal" service_name="global_costmap/clear_entirely_global_costmap"/>
+        </Sequence>
+        <BackUp backup_dist="0.25" backup_speed="0.1"/>
+        <Spin spin_dist="1.57"/>
+        <Wait wait_duration="2.0"/>
+      </RoundRobin>
+    </RecoveryNode>
+  </BehaviorTree>
+</root>

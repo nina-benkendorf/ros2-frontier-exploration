@@ -1,0 +1,20 @@
+services:
+  explore:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    image: frontier-exploration:latest
+    container_name: frontier_exploration
+    network_mode: host
+    ipc: host
+    environment:
+      - DISPLAY=${DISPLAY:-}
+      - ROS_DOMAIN_ID=${ROS_DOMAIN_ID:-42}
+      - QT_X11_NO_MITSHM=1
+    devices:
+      - /dev/dri:/dev/dri
+    volumes:
+      - ../src:/ws/src
+      - ../results:/ws/results
+      - /tmp/.X11-unix:/tmp/.X11-unix:rw
+    command: sleep infinity

@@ -1,0 +1,25 @@
+<!--
+  Exploration goals: replan at 1 Hz (the map grows while driving) and fail
+  fast. The explorer node owns the high-level recovery strategy (blacklisting
+  the goal and picking another frontier), which beats repeatedly retrying a
+  goal that may sit in space that has just turned out to be a wall.
+-->
+<root BTCPP_format="4" main_tree_to_execute="Explore">
+  <BehaviorTree ID="Explore">
+    <RecoveryNode number_of_retries="1" name="ExploreRecovery">
+      <PipelineSequence name="PlanAndFollow">
+        <RateController hz="1.0">
+          <ComputePathToPose goal="{goal}" path="{path}" planner_id="GridBased"
+                             error_code_id="{compute_path_error_code}"/>
+        </RateController>
+        <FollowPath path="{path}" controller_id="FollowPath" goal_checker_id="loose_goal_checker"
+                    error_code_id="{follow_path_error_code}"/>
+      </PipelineSequence>
+      <Sequence name="ClearAndBackOff">
+        <ClearEntireCostmap name="ClearLocal" service_name="local_costmap/clear_entirely_local_costmap"/>
+        <ClearEntireCostmap name="ClearGlobal" service_name="global_costmap/clear_entirely_global_costmap"/>
+        <BackUp backup_dist="0.2" backup_speed="0.1"/>
+      </Sequence>
+    </RecoveryNode>
+  </BehaviorTree>
+</root>

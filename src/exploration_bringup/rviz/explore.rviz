@@ -1,0 +1,61 @@
+Panels:
+  - Class: rviz_common/Displays
+    Name: Displays
+Visualization Manager:
+  Class: ""
+  Displays:
+    - Class: rviz_default_plugins/Map
+      Name: SLAM map
+      Topic:
+        Value: /map
+        Durability Policy: Transient Local
+      Color Scheme: map
+      Alpha: 0.8
+      Enabled: true
+    - Class: rviz_default_plugins/Map
+      Name: Global costmap
+      Topic:
+        Value: /global_costmap/costmap
+      Color Scheme: costmap
+      Alpha: 0.3
+      Enabled: false
+    - Class: rviz_default_plugins/LaserScan
+      Name: Scan
+      Topic:
+        Value: /scan
+      Size (m): 0.04
+      Color Transformer: FlatColor
+      Color: 255; 40; 40
+      Enabled: true
+    - Class: rviz_default_plugins/Path
+      Name: Plan
+      Topic:
+        Value: /plan
+      Color: 30; 110; 230
+      Enabled: true
+    - Class: rviz_default_plugins/MarkerArray
+      Name: Frontiers
+      Topic:
+        Value: /frontier_explorer/markers
+      Enabled: true
+    - Class: rviz_default_plugins/TF
+      Name: TF
+      Show Names: false
+      Enabled: true
+  Global Options:
+    Fixed Frame: map
+    Background Color: 48; 48; 48
+  Tools:
+    - Class: rviz_default_plugins/SetGoal
+      Topic:
+        Value: /goal_pose
+  Views:
+    Current:
+      Class: rviz_default_plugins/TopDownOrtho
+      Scale: 40
+      X: 0
+      Y: 0
+  Value: true
+Window Geometry:
+  Height: 900
+  Width: 1400
