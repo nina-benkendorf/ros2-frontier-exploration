@@ -1,4 +1,4 @@
-# Frontier Exploration: autonomous explore-and-return for ROS 2
+# Frontier Exploration: Autonomous Explore-and-Return for ROS 2
 
 A mobile robot is dropped somewhere inside a building it has never seen. Using
 only a 2D lidar and wheel odometry, it has to **map as much of the building as
@@ -10,6 +10,9 @@ mission. It includes generated indoor worlds, a lidar robot, slam_toolbox,
 Nav2, an information-gain frontier explorer and a ground-truth referee that scores every
 run.
 
+**Results:** 8/8 missions successful across four worlds, 99.9% mean floor coverage,
+≤ 10 cm homing error and zero collisions ([details](#results)).
+
 <p align="center">
   <img src="docs/media/rooms.gif" width="49%" alt="Exploring the rooms world"/>
   <img src="docs/media/office.gif" width="49%" alt="Exploring the office world"/>
@@ -17,38 +20,72 @@ run.
 <p align="center"><sub>Green: floor area the robot has observed (scored against ground truth).
 Blue: driven path. Star: start and home.</sub></p>
 
-## Highlights
+## Implementation Details
 
-| | |
+**Autonomous exploration and decision-making**
+- Frontier-based exploration with **information-gain** viewpoint scoring and a
+  utility function that trades expected new area against path cost
+  (`U = G·e^(−λd)`, after González-Baños & Latombe).
+- Mission **state machine** (`WAITING → EXPLORING → RETURNING → DONE`) with an
+  automatic stopping rule (the map is complete when there is no more worthwhile gain)
+  and a time-budgeted **return-to-home**. The budget uses the path distance through
+  known space, not the straight line, so it holds up in multi-room layouts.
+- **Fault tolerance**: stuck detection, a per-location goal blacklist with escalating
+  radius and TTL, hysteresis against oscillating between goals, and recovery behaviours.
+
+**SLAM and localization**
+- Online 2D **lidar SLAM** with slam_toolbox (graph-based, scan matching, loop
+  closure). The robot builds its occupancy grid while it explores.
+- Home pose kept in the SLAM `map` frame, so loop closures correct it.
+  **Odometry drift** does not affect it. In early tests the odometry origin drifted
+  0.3–0.4 m over a 90 m run, enough to miss the 0.3 m docking tolerance.
+- **TF2** frame handling throughout (`map → odom → base_link`).
+
+**Motion planning and navigation**
+- **Nav2** integration via ROS 2 actions (`NavigateToPose`, `BackUp`), with
+  Regulated Pure Pursuit control and costmap-based global planning.
+- Two custom **behaviour trees** (BehaviorTree.CPP XML): fail-fast for exploration,
+  precise (8 cm goal checker) for docking at home.
+- Own graph search: a **Dijkstra** cost field over a sparse grid graph with clearance-aware
+  edge costs. It checks reachability before handing a goal to Nav2.
+
+**Occupancy-grid processing (image-processing techniques on maps)**
+- Morphological **dilation** and **connected-component labelling** to extract
+  frontier clusters.
+- **Euclidean distance transforms** for robot-footprint clearance and traversability.
+- Vectorised **ray casting** with occlusion to predict what the lidar would see from
+  a candidate viewpoint.
+
+**Simulation and evaluation**
+- **Gazebo Harmonic** simulation of a differential-drive robot with a GPU-rendered 360°
+  lidar and a contact bumper, bridged to ROS 2 with `ros_gz_bridge`.
+- **Procedural world generation**: one geometry source produces both the SDF world and
+  a pixel-exact **ground-truth map**.
+- Ground-truth **referee node** with quantitative metrics (coverage, homing error,
+  path length, collisions, success rate). Automated multi-seed **benchmarking** and
+  coverage plots and GIFs for every run.
+
+**Software engineering**
+- ROS-independent algorithm core (numpy/scipy) with **pytest** unit tests.
+- **Docker** dev and run environment, with headless rendering through EGL.
+- **GitHub Actions CI**: unit tests, a `colcon` build and a check that the generated
+  worlds are up to date.
+
+### Tech stack
+
+| Area | Tools |
 |---|---|
-| **Information-gain frontier selection** | Frontiers are scored by the unknown area a 360° lidar would actually see from a reachable viewpoint (ray-cast, walls occlude), discounted by true path cost, with a heading-continuity bonus. Uses the `U = G·e^(−λd)` trade-off from González-Baños & Latombe. |
-| **Reachability before Nav2** | One Dijkstra field per planning cycle (sparse graph, `scipy.sparse.csgraph`) gives the path cost to every frontier *and* to home. Unreachable frontiers are discarded without first spending a failed Nav2 action on them. |
-| **Path-aware return budget** | Exploration stops while there is still time to get home. The estimate uses the path distance through known space, not the straight line, so it holds up in multi-room layouts. |
-| **Home anchored in the SLAM map, not odometry** | The start pose is stored in the `map` frame, which is anchored to the first scan. Loop closures correct the robot relative to it. The odometry origin, in contrast, drifted 0.3–0.4 m over a 90 m run in early tests, enough to miss a 0.3 m docking tolerance. |
-| **Robust goal management** | Hysteresis against frontier ping-pong. Goals are abandoned as soon as their frontier is observed en route. A stuck watchdog, a per-location blacklist with escalating radius and TTL, and Nav2 `BackUp` recovery. |
-| **Two behaviour trees** | A fail-fast exploration BT with a loose goal checker, and a patient return-home BT with a precise (8 cm) goal checker. |
-| **Ground-truth referee** | The evaluator knows the true floor plan and pose (the robot does not). It writes `report.yaml` and a coverage figure for every run. |
-| **Tested core** | All exploration logic is ROS-free numpy/scipy with unit tests. CI runs them on plain Python and builds the ROS workspace. |
+| Middleware | ROS 2 Jazzy (rclpy, actions, services, QoS, launch, TF2), CycloneDDS |
+| Autonomy | Nav2, BehaviorTree.CPP, slam_toolbox (Karto/Ceres graph SLAM) |
+| Simulation | Gazebo Harmonic, SDF, ros_gz_bridge |
+| Algorithms | Python, NumPy, SciPy (`ndimage`, `sparse.csgraph`), Matplotlib |
+| Tooling | Docker / Compose, GitHub Actions, pytest, colcon, Bash |
 
 ## Architecture
 
-```
-            ┌──────────────── exploration_sim ────────────────┐
-            │  Gazebo Harmonic world (procedural floor plan)   │
-            │  scout robot: diff drive, 360° lidar, bumper     │
-            │  ros_gz_bridge  ─ /scan /odom /tf /clock         │
-            │  mission_evaluator  (ground truth, report)  ◄────┼── /mission/complete
-            └─────────────┬───────────────────────────────────┘                ▲
-                          │ /scan, odom→base_link                              │
-                ┌─────────▼─────────┐  /map, map→odom  ┌───────────────────────┴──┐
-                │   slam_toolbox    ├─────────────────►│     frontier_explorer     │
-                └───────────────────┘                  │  core/ (numpy, no ROS)    │
-                ┌───────────────────┐ navigate_to_pose │   frontiers · reachability│
-                │ Nav2: planner,    │◄─────────────────┤   information gain        │
-                │ RPP controller,   │      backup      │   blacklist · budget      │
-                │ behaviours, BTs   │                  │  explorer_node (FSM)      │
-                └───────────────────┘                  └───────────────────────────┘
-```
+<p align="center">
+  <img src="docs/media/architecture.svg" width="100%" alt="System architecture: Gazebo and ros_gz_bridge feed slam_toolbox; the frontier explorer reads the SLAM map and drives Nav2 through actions; a ground-truth evaluator scores the mission"/>
+</p>
 
 | Package | Contents |
 |---|---|
@@ -56,14 +93,14 @@ Blue: driven path. Star: start and home.</sub></p>
 | [`exploration_sim`](src/exploration_sim) | World generator, generated worlds and ground-truth maps, the `scout` robot model, the bridge config and the mission evaluator. |
 | [`exploration_bringup`](src/exploration_bringup) | Top-level launch, Nav2 and slam_toolbox configs, behaviour trees, RViz layout. |
 
-## Quick start
+## Quick Start
 
 Requirements: Docker. A GPU is optional; the lidar renders headless through EGL.
 
 ```bash
 docker compose -f docker/compose.yaml build
 scripts/run_mission.sh office 3          # world, seed [, time limit s]
-# -> results/office_seed3/{report.yaml, coverage.png, slam_map.pgm}
+# -> results/office_seed3/{report.yaml, coverage.png, exploration.gif, slam_map.pgm}
 ```
 
 Benchmark every world over several seeds:
@@ -117,7 +154,7 @@ worlds match the generator.
 python -m exploration_sim.worldgen --out src/exploration_sim   # regenerate
 ```
 
-## How the explorer decides
+## The Explorer's Decision Making
 
 Each planning cycle (1 Hz) the explorer does the following:
 
@@ -143,7 +180,7 @@ manoeuvre on failure. "Home" is the start pose in the SLAM `map` frame, and the 
 arrival check uses the SLAM-corrected pose. Once within that distance, the explorer calls
 `/mission/complete`.
 
-> **Lessons from debugging.** Early runs failed for two reasons that are easy to get wrong:
+> **Lessons from debugging.** Early runs failed for two reasons:
 > 1. Regulated Pure Pursuit switches to "rotate to goal heading" whenever its carrot is
 >    closer than the goal checker's xy tolerance. With `min_lookahead_dist` below that
 >    tolerance, the robot spun in place forever. The config documents this.
@@ -181,11 +218,11 @@ survey actually delivers.
 
 | apartment | office |
 |---|---|
-| ![](docs/media/apartment_coverage.png) | ![](docs/media/office_coverage.png) |
+| ![Coverage map of the apartment world after exploration](docs/media/apartment_coverage.png) | ![Coverage map of the office world after exploration](docs/media/office_coverage.png) |
 | **warehouse** | **rooms** |
-| ![](docs/media/warehouse_coverage.png) | ![](docs/media/rooms_coverage.png) |
+| ![Coverage map of the warehouse world after exploration](docs/media/warehouse_coverage.png) | ![Coverage map of the rooms world after exploration](docs/media/rooms_coverage.png) |
 
-## Limitations and next steps
+## Limitations and Next Steps
 
 - Information gain assumes unknown space is transparent. That is optimistic for
   frontiers that open into closets. Learning a prior over room shapes, or using a

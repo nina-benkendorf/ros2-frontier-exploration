@@ -1,0 +1,138 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1010 670" width="1010" height="670" font-family="Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#57606a"/>
+    </marker>
+    <marker id="arrB" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#1f6feb"/>
+    </marker>
+    <style>
+      .title { font-size: 16px; font-weight: 700; fill: #1f2328; }
+      .sub   { font-size: 12.5px; fill: #424a53; }
+      .mono  { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11px; fill: #424a53; }
+      .pkg   { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; font-weight: 700; fill: #2e7d32; }
+      .wire  { fill: none; stroke: #57606a; stroke-width: 1.6; }
+      .act   { fill: none; stroke: #1f6feb; stroke-width: 1.6; stroke-dasharray: 7 4; }
+      .srv   { fill: none; stroke: #57606a; stroke-width: 1.6; stroke-dasharray: 2 3; }
+      .sim   { fill: #e8f5e9; stroke: #2e7d32; stroke-width: 1.5; }
+      .stack { fill: #f3f4f6; stroke: #57606a; stroke-width: 1.5; }
+      .expl  { fill: #e7f0ff; stroke: #1f6feb; stroke-width: 2; }
+      .core  { fill: #ffffff; stroke: #1f6feb; stroke-width: 1.2; }
+    </style>
+  </defs>
+
+  <rect x="0" y="0" width="1010" height="670" rx="12" fill="#ffffff"/>
+
+  <!-- exploration_sim package frame -->
+  <rect x="15" y="22" width="975" height="156" rx="10" fill="none" stroke="#2e7d32" stroke-width="1.2" stroke-dasharray="6 4"/>
+  <text x="30" y="43" class="pkg">exploration_sim</text>
+
+  <!-- Gazebo -->
+  <rect x="30" y="55" width="240" height="110" rx="8" class="sim"/>
+  <text x="150" y="82" text-anchor="middle" class="title">Gazebo Harmonic</text>
+  <text x="150" y="104" text-anchor="middle" class="sub">procedural indoor world</text>
+  <text x="150" y="124" text-anchor="middle" class="sub">scout robot: diff drive,</text>
+  <text x="150" y="143" text-anchor="middle" class="sub">360° GPU lidar, bumper</text>
+
+  <!-- bridge -->
+  <rect x="360" y="72" width="180" height="76" rx="8" class="sim"/>
+  <text x="450" y="104" text-anchor="middle" class="title">ros_gz_bridge</text>
+  <text x="450" y="126" text-anchor="middle" class="sub">Gazebo ⇄ ROS 2</text>
+
+  <!-- evaluator -->
+  <rect x="700" y="55" width="270" height="110" rx="8" class="sim"/>
+  <text x="835" y="82" text-anchor="middle" class="title">mission_evaluator</text>
+  <text x="835" y="104" text-anchor="middle" class="sub">ground-truth referee</text>
+  <text x="835" y="124" text-anchor="middle" class="sub">coverage · homing error · collisions</text>
+  <text x="835" y="144" text-anchor="middle" class="mono">→ report.yaml, coverage.png</text>
+
+  <!-- Gazebo <-> bridge -->
+  <path d="M270,98 L358,98" class="wire" marker-end="url(#arr)"/>
+  <path d="M358,122 L272,122" class="wire" marker-end="url(#arr)"/>
+  <text x="314" y="91" text-anchor="middle" class="mono">sensors</text>
+  <text x="314" y="138" text-anchor="middle" class="mono">cmd_vel</text>
+
+  <!-- bridge -> evaluator -->
+  <path d="M540,110 L698,110" class="wire" marker-end="url(#arr)"/>
+  <text x="619" y="101" text-anchor="middle" class="mono">/ground_truth/odom</text>
+  <text x="619" y="127" text-anchor="middle" class="mono">/bumper/contacts</text>
+
+  <!-- slam_toolbox -->
+  <rect x="30" y="290" width="240" height="120" rx="8" class="stack"/>
+  <text x="150" y="318" text-anchor="middle" class="title">slam_toolbox</text>
+  <text x="150" y="342" text-anchor="middle" class="sub">graph-based 2D lidar SLAM</text>
+  <text x="150" y="362" text-anchor="middle" class="sub">scan matching, loop closure</text>
+  <text x="150" y="382" text-anchor="middle" class="sub">Ceres pose-graph optimisation</text>
+  <text x="150" y="400" text-anchor="middle" class="mono">→ occupancy grid</text>
+
+  <!-- frontier_explorer -->
+  <rect x="380" y="255" width="250" height="305" rx="10" class="expl"/>
+  <text x="505" y="282" text-anchor="middle" class="title" fill="#0b3d91">frontier_explorer</text>
+  <text x="505" y="302" text-anchor="middle" class="sub">explorer_node · mission state machine</text>
+  <text x="505" y="321" text-anchor="middle" class="mono" font-size="9.5">WAITING→EXPLORING→RETURNING→DONE</text>
+  <rect x="395" y="334" width="220" height="212" rx="7" class="core"/>
+  <text x="505" y="355" text-anchor="middle" class="mono" font-weight="700" fill="#1f6feb">core/  numpy · scipy, no ROS</text>
+  <g class="sub" font-size="12">
+    <text x="410" y="381">• frontiers: dilation + CC labels</text>
+    <text x="410" y="404">• reachability: Dijkstra, EDT</text>
+    <text x="410" y="427">• information gain: ray casting</text>
+    <text x="410" y="450">• utility G·e^(−λd), hysteresis</text>
+    <text x="410" y="473">• blacklist, stuck watchdog</text>
+    <text x="410" y="496">• return-time budget</text>
+    <text x="410" y="519">• home pose in map frame</text>
+  </g>
+
+  <!-- Nav2 -->
+  <rect x="760" y="280" width="210" height="160" rx="8" class="stack"/>
+  <text x="865" y="308" text-anchor="middle" class="title">Nav2</text>
+  <text x="865" y="332" text-anchor="middle" class="sub">BT navigator (2 custom trees)</text>
+  <text x="865" y="352" text-anchor="middle" class="sub">global planner, costmaps</text>
+  <text x="865" y="372" text-anchor="middle" class="sub">Regulated Pure Pursuit</text>
+  <text x="865" y="392" text-anchor="middle" class="sub">BackUp recovery</text>
+  <text x="865" y="420" text-anchor="middle" class="mono">exploration_bringup config</text>
+
+  <!-- bridge -> slam: scan, odom, tf -->
+  <path d="M400,148 L400,212 L150,212 L150,288" class="wire" marker-end="url(#arr)"/>
+  <text x="160" y="205" class="mono">/scan · /odom · tf odom→base_link</text>
+
+  <!-- Nav2 -> bridge: cmd_vel -->
+  <path d="M800,280 L800,232 L500,232 L500,150" class="wire" marker-end="url(#arr)"/>
+  <text x="680" y="250" class="mono">/cmd_vel</text>
+
+  <!-- explorer -> evaluator: mission complete service -->
+  <path d="M600,255 L600,196 L760,196 L760,167" class="srv" marker-end="url(#arr)"/>
+  <text x="770" y="190" class="mono">/mission/complete</text>
+
+  <!-- slam -> explorer -->
+  <path d="M270,345 L378,345" class="wire" marker-end="url(#arr)"/>
+  <text x="324" y="337" text-anchor="middle" class="mono">/map</text>
+  <text x="324" y="362" text-anchor="middle" class="mono">map→odom</text>
+
+  <!-- explorer -> Nav2 actions -->
+  <path d="M630,335 L758,335" class="act" marker-end="url(#arrB)"/>
+  <text x="694" y="327" text-anchor="middle" class="mono" fill="#1f6feb">navigate_to_pose</text>
+  <path d="M630,385 L758,385" class="act" marker-end="url(#arrB)"/>
+  <text x="694" y="377" text-anchor="middle" class="mono" fill="#1f6feb">backup</text>
+
+  <!-- slam -> Nav2 and evaluator: map + tf -->
+  <path d="M150,410 L150,600 L865,600 L865,442" class="wire" marker-end="url(#arr)"/>
+  <path d="M865,600 L992,600 L992,140 L972,140" class="wire" marker-end="url(#arr)"/>
+  <text x="300" y="592" class="mono">/map · tf map→odom</text>
+  <text x="984" y="380" text-anchor="middle" class="mono" transform="rotate(-90 984 380)">/map</text>
+
+  <!-- legend -->
+  <g transform="translate(30,640)">
+    <path d="M0,0 L40,0" class="wire" marker-end="url(#arr)"/>
+    <text x="50" y="4" class="sub">topic / tf</text>
+    <path d="M150,0 L190,0" class="act" marker-end="url(#arrB)"/>
+    <text x="200" y="4" class="sub">action</text>
+    <path d="M280,0 L320,0" class="srv" marker-end="url(#arr)"/>
+    <text x="330" y="4" class="sub">service</text>
+    <rect x="420" y="-8" width="16" height="14" rx="3" class="sim"/>
+    <text x="444" y="4" class="sub">simulation &amp; evaluation</text>
+    <rect x="610" y="-8" width="16" height="14" rx="3" class="stack"/>
+    <text x="634" y="4" class="sub">ROS 2 stacks (configured)</text>
+    <rect x="810" y="-8" width="16" height="14" rx="3" class="expl"/>
+    <text x="834" y="4" class="sub">own exploration code</text>
+  </g>
+</svg>
