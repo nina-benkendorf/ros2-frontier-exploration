@@ -1,5 +1,7 @@
 # Frontier Exploration: Autonomous Explore-and-Return for ROS 2
 
+[![CI](https://github.com/nina-benkendorf/ros2-frontier-exploration/actions/workflows/ci.yml/badge.svg)](https://github.com/nina-benkendorf/ros2-frontier-exploration/actions/workflows/ci.yml)
+
 A mobile robot is dropped somewhere inside a building it has never seen. Using
 only a 2D lidar and wheel odometry, it has to **map as much of the building as
 possible, decide on its own when the map is good enough, and drive back to
@@ -10,7 +12,7 @@ mission. It includes generated indoor worlds, a lidar robot, slam_toolbox,
 Nav2, an information-gain frontier explorer and a ground-truth referee that scores every
 run.
 
-**Results:** 8/8 missions successful across four worlds, 99.9% mean floor coverage,
+**Results:** 8/8 missions successful in the Gazebo simulation across four worlds, 99.9% mean floor coverage,
 ≤ 10 cm homing error and zero collisions ([details](#results)).
 
 <p align="center">
