@@ -1,7 +1,7 @@
 frontier_explorer:
   ros__parameters:
     planning_period_s: 1.0
-    robot_radius_m: 0.2
+    robot_radius_m: 0.25
     comfort_clearance_m: 0.5
     min_frontier_length_m: 0.3
     gain_range_m: 4.0

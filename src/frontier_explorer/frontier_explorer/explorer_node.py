@@ -3,7 +3,8 @@
 Contract with the rest of the system:
 
 * subscribes ``/map`` (``nav_msgs/OccupancyGrid``, e.g. from slam_toolbox)
-* drives via the Nav2 ``navigate_to_pose`` and ``backup`` actions
+* drives via the Nav2 ``navigate_to_pose``, ``backup`` and
+  ``drive_on_heading`` actions
 * calls a ``std_srvs/Trigger`` service (default ``/mission/complete``) once
   it is back home, so an external evaluator or a fleet manager knows the
   survey is finished
@@ -29,7 +30,7 @@ import rclpy
 from action_msgs.msg import GoalStatus
 from builtin_interfaces.msg import Duration as DurationMsg
 from geometry_msgs.msg import Point, PoseStamped, Quaternion
-from nav2_msgs.action import BackUp, NavigateToPose
+from nav2_msgs.action import BackUp, DriveOnHeading, NavigateToPose
 from nav_msgs.msg import OccupancyGrid
 from rclpy.action import ActionClient
 from rclpy.node import Node
@@ -113,6 +114,7 @@ class ExplorerNode(Node):
         self.create_subscription(OccupancyGrid, "/map", self._on_map, map_qos)
         self.nav_client = ActionClient(self, NavigateToPose, "navigate_to_pose")
         self.backup_client = ActionClient(self, BackUp, "backup")
+        self.forward_client = ActionClient(self, DriveOnHeading, "drive_on_heading")
         self.complete_client = self.create_client(Trigger, self.complete_service)
         self.marker_pub = self.create_publisher(MarkerArray, "~/markers", 1)
         self.status_pub = self.create_publisher(String, "~/status", 1)
@@ -135,7 +137,7 @@ class ExplorerNode(Node):
         self._visits: dict[tuple[int, int], int] = {}
         self._progress_anchor: Optional[tuple[float, float, Time]] = None
         self._stats = {"goals_sent": 0, "goals_succeeded": 0, "goals_failed": 0, "preemptions": 0,
-                       "backups": 0, "plan_ms": 0.0}
+                       "backups": 0, "forward_escapes": 0, "plan_ms": 0.0}
 
         self.create_timer(self.period_s, self._tick)
         self.get_logger().info("frontier_explorer ready, waiting for /map")
@@ -421,9 +423,42 @@ class ExplorerNode(Node):
             if handle is None or not handle.accepted:
                 self._recovering = False
                 return
-            handle.get_result_async().add_done_callback(lambda _: setattr(self, "_recovering", False))
+            handle.get_result_async().add_done_callback(backed_up)
+
+        def backed_up(f):
+            if f.result().status == GoalStatus.STATUS_ABORTED:
+                # Wall behind: wedged nose-out is common in narrow pockets,
+                # where driving forward is the only free move.
+                self._drive_forward()
+            else:
+                self._recovering = False
 
         future.add_done_callback(accepted)
+
+    def _drive_forward(self, distance_m: float = 0.3) -> None:
+        """Escape forward (collision-checked by Nav2) after a failed backup."""
+        if not self.forward_client.server_is_ready():
+            self._recovering = False
+            return
+        self._stats["forward_escapes"] += 1
+        self.get_logger().info("backup blocked, trying to drive forward")
+        goal = DriveOnHeading.Goal()
+        goal.target = Point(x=float(distance_m), y=0.0, z=0.0)
+        goal.speed = 0.1
+        goal.time_allowance = DurationMsg(sec=6)
+
+        def accepted(f):
+            handle = f.result()
+            if handle is None or not handle.accepted:
+                self._recovering = False
+                return
+            handle.get_result_async().add_done_callback(done)
+
+        def done(f):
+            self.get_logger().info(f"forward escape finished (status {f.result().status})")
+            self._recovering = False
+
+        self.forward_client.send_goal_async(goal).add_done_callback(accepted)
 
     # ======================================================== introspection
     def _publish_status(self, pose, note: str = "") -> None:
