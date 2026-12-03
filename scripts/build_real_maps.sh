@@ -5,11 +5,11 @@
 # 1. downloads the raw CARMEN logs from the Freiburg SLAM benchmark page
 #    (data from Radish, CC BY: see docs/DATA_SOURCES.md) into data/
 # 2. builds the map with one of two mappers (override with MAPPER=slam|posegraph):
-#    - posegraph (default for intel): offline pose graph from odometry plus the
+#    - posegraph (default): offline pose graph from odometry plus the
 #      benchmark's .relations file, see realmaps/posegraph.py. Deterministic and
-#      independent of CPU speed; used for Intel, where slam_toolbox gave no
-#      consistent map with the settings tried.
-#    - slam (default for fr079): converts the log to a ROS 2 bag and replays it
+#      independent of CPU speed. slam_toolbox gave no consistent map of either
+#      building with the settings tried.
+#    - slam: converts the log to a ROS 2 bag and replays it
 #      through slam_toolbox
 # 3. saves the map to src/exploration_sim/real_maps/<name>_slam.{pgm,yaml}
 #
@@ -25,7 +25,7 @@ mkdir -p data src/exploration_sim/real_maps
 
 for name in "${NAMES[@]}"; do
   [ -s "data/${name}.clf" ] || curl -fL -o "data/${name}.clf" "${BASE_URL}/${name}.clf"
-  mapper=${MAPPER:-$([ "$name" = intel ] && echo posegraph || echo slam)}
+  mapper=${MAPPER:-posegraph}
   if [ "$mapper" = posegraph ]; then
     [ -s "data/${name}.relations" ] || curl -fL -o "data/${name}.relations" "${BASE_URL}/${name}.relations"
     echo "=== mapping ${name} (offline pose graph)"

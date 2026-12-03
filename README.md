@@ -71,12 +71,12 @@ Blue: driven path. Star: start and home.</sub></p>
 **Real-world data**
 - Two real buildings (Intel Research Lab, Freiburg building 079) rebuilt from
   **public robot laser logs** of the Radish / Freiburg SLAM benchmark.
-- Parser for **CARMEN** logs. FR079: conversion to **rosbag2** and offline SLAM by
-  replaying the bag through slam_toolbox.
-- Intel: own **pose-graph optimiser** (sparse Gauss-Newton on SE(2), Huber-weighted)
-  with an **odometry correction**: a heading offset of 2.1° per metre driven, fitted
-  to the short-range relations. Without it the optimiser converges to a wrong
-  solution.
+- Parser for **CARMEN** logs, and conversion to **rosbag2** for replaying them through
+  slam_toolbox.
+- Own **pose-graph optimiser** (sparse Gauss-Newton on SE(2), Huber-weighted) with an
+  **odometry correction**: a heading offset per metre driven (2.1° for Intel, 0.9° for
+  FR079), fitted to the short-range relations. Without it the optimiser converges to a
+  wrong solution on the Intel log.
 - Map cleaning into a simulatable floor plan: wall-axis alignment, morphological
   opening and closing to remove noise and window ray fans, hole filling. A greedy
   **box cover** then turns the walls into Gazebo collision geometry that matches the
@@ -180,24 +180,23 @@ irregular rooms that generated floor plans lack.
 | World | Size | Building |
 |---|---|---|
 | `intel` | 31 × 31 m | Intel Research Lab, Seattle: ring corridor around a central block, many small offices |
-| `fr079` | 42 × 40 m | Building 079, University of Freiburg: long corridors meeting at an angle, offices along them |
+| `fr079` | 42 × 17 m | Building 079, University of Freiburg: one long corridor with offices on both sides |
 
 [`scripts/build_real_maps.sh`](scripts/build_real_maps.sh) produces them in three steps:
 
-1. Download the raw CARMEN log (`.clf`: laser scans plus wheel odometry). For Intel,
-   also download the benchmark's `.relations` file.
+1. Download the raw CARMEN log (`.clf`: laser scans plus wheel odometry) and the
+   benchmark's `.relations` file.
 2. Build an occupancy map and save it to [`real_maps/`](src/exploration_sim/real_maps):
-   - **FR079:** convert the log to a ROS 2 bag
-     ([`log_to_bag.py`](src/exploration_sim/exploration_sim/realmaps/log_to_bag.py), with
-     `/scan` and the `odom → base_link → laser` transforms) and replay it through
-     slam_toolbox.
-   - **Intel:** slam_toolbox did not produce a consistent map of this log with the
-     settings tried here (doubled corridor, misplaced rooms). Instead,
-     [`posegraph.py`](src/exploration_sim/exploration_sim/realmaps/posegraph.py)
+   - [`posegraph.py`](src/exploration_sim/exploration_sim/realmaps/posegraph.py)
      corrects the odometry's heading drift and optimises a pose graph over the
-     benchmark's 2,984 hand-checked scan relations, 1,210 of them between scans more
-     than a minute apart (loop closures). The result is deterministic and takes
-     about 40 s.
+     benchmark's hand-checked scan relations: 2,984 for Intel (1,210 of them loop
+     closures, between scans more than a minute apart) and 1,685 for FR079 (577 loop
+     closures). The result is deterministic and takes less than a minute per building.
+   - The alternative, `MAPPER=slam`, converts the log to a ROS 2 bag
+     ([`log_to_bag.py`](src/exploration_sim/exploration_sim/realmaps/log_to_bag.py), with
+     `/scan` and the `odom → base_link → laser` transforms) and replays it through
+     slam_toolbox. With the settings tried here it gave no consistent map of either
+     building (Intel: doubled corridor and misplaced rooms; FR079: bent corridors).
 3. The world generator cleans the map into a closed floor plan
    ([`import_map.py`](src/exploration_sim/exploration_sim/realmaps/import_map.py)) and
    writes the Gazebo world and the ground-truth map from it, just as for the generated
