@@ -12,6 +12,10 @@ Three generators are provided:
 * ``warehouse``  an open hall with shelving rows and a walled-off office
 
 Everything is deterministic for a given seed.
+
+In addition, ``REAL_WORLDS`` are built from SLAM maps of real buildings
+(``real_maps/``, made from public laser logs by ``scripts/build_real_maps.sh``)
+via :mod:`exploration_sim.realmaps.import_map`.
 """
 
 from __future__ import annotations
@@ -209,6 +213,24 @@ LAYOUTS = {
     "rooms": lambda: bsp_layout("rooms", 15.0, 13.0, seed=21, min_room=2.4),
 }
 
+# Real buildings: name -> SLAM map (relative to the package directory).
+REAL_WORLDS = {
+    "intel": "real_maps/intel_slam.yaml",  # Intel Research Lab, Seattle
+    "fr079": "real_maps/fr079_slam.yaml",  # University of Freiburg, building 079
+}
+
+
+def real_layout(name: str, package_dir: Path) -> Layout:
+    from .realmaps.import_map import import_map
+    from .scoring import GroundTruth
+
+    imported = import_map(GroundTruth.load(package_dir / REAL_WORLDS[name]))
+    h, w = imported.grid.shape
+    layout = Layout(name, w * imported.resolution, h * imported.resolution,
+                    walls=[Rect(*b) for b in imported.boxes], grid=imported.grid, origin=imported.origin)
+    return layout
+
+
 # ------------------------------------------------------------ rasterising
 RESOLUTION = 0.05
 MARGIN = 0.5
@@ -357,7 +379,13 @@ def main() -> None:
     args = parser.parse_args()
     (args.out / "worlds").mkdir(parents=True, exist_ok=True)
     (args.out / "maps").mkdir(parents=True, exist_ok=True)
-    for name, factory in LAYOUTS.items():
+    factories = dict(LAYOUTS)
+    for name, rel in REAL_WORLDS.items():
+        if (args.out / rel).exists():
+            factories[name] = lambda name=name: real_layout(name, args.out)
+        else:
+            print(f"{name}: skipped, {rel} not built (scripts/build_real_maps.sh)")
+    for name, factory in factories.items():
         if args.only and name not in args.only:
             continue
         layout = factory()

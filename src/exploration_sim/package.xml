@@ -21,8 +21,12 @@
   <exec_depend>python3-yaml</exec_depend>
   <exec_depend>python3-matplotlib</exec_depend>
   <exec_depend>python3-pil</exec_depend>
+  <!-- only for rebuilding the real-building maps (scripts/build_real_maps.sh) -->
+  <exec_depend>rosbag2_py</exec_depend>
   <exec_depend>sensor_msgs</exec_depend>
   <exec_depend>tf2_msgs</exec_depend>
+  <exec_depend>slam_toolbox</exec_depend>
+  <exec_depend>nav2_map_server</exec_depend>
 
   <test_depend>python3-pytest</test_depend>
 

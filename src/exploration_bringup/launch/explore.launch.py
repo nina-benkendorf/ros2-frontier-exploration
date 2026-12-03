@@ -139,7 +139,7 @@ def _setup(context):
 
 def generate_launch_description():
     return LaunchDescription([
-        DeclareLaunchArgument("world", default_value="apartment", description="apartment | office | warehouse | rooms"),
+        DeclareLaunchArgument("world", default_value="apartment", description="apartment | office | warehouse | rooms | intel | fr079"),
         DeclareLaunchArgument("seed", default_value="1", description="spawn pose seed"),
         DeclareLaunchArgument("time_limit_s", default_value="900", description="simulated-time budget"),
         DeclareLaunchArgument("results_dir", default_value="", description="report output directory"),

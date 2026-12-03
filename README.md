@@ -8,7 +8,8 @@ possible, decide on its own when the map is good enough, and drive back to
 where it started**. No human help and no prior floor plan.
 
 This repository is a complete, reproducible ROS 2 Jazzy / Gazebo Harmonic stack for that
-mission. It includes generated indoor worlds, a lidar robot, slam_toolbox,
+mission. It includes generated indoor worlds, two real buildings rebuilt from public
+laser logs, a lidar robot, slam_toolbox,
 Nav2, an information-gain frontier explorer and a ground-truth referee that scores every
 run.
 
@@ -66,6 +67,20 @@ Blue: driven path. Star: start and home.</sub></p>
 - Ground-truth **referee node** with quantitative metrics (coverage, homing error,
   path length, collisions, success rate). Automated multi-seed **benchmarking** and
   coverage plots and GIFs for every run.
+
+**Real-world data**
+- Two real buildings (Intel Research Lab, Freiburg building 079) rebuilt from
+  **public robot laser logs** of the Radish / Freiburg SLAM benchmark.
+- Parser for **CARMEN** logs. FR079: conversion to **rosbag2** and offline SLAM by
+  replaying the bag through slam_toolbox.
+- Intel: own **pose-graph optimiser** (sparse Gauss-Newton on SE(2), Huber-weighted)
+  with an **odometry correction**: a heading offset of 2.1° per metre driven, fitted
+  to the short-range relations. Without it the optimiser converges to a wrong
+  solution.
+- Map cleaning into a simulatable floor plan: wall-axis alignment, morphological
+  opening and closing to remove noise and window ray fans, hole filling. A greedy
+  **box cover** then turns the walls into Gazebo collision geometry that matches the
+  ground-truth grid cell for cell.
 
 **Software engineering**
 - ROS-independent algorithm core (numpy/scipy) with **pytest** unit tests.
@@ -131,9 +146,9 @@ PYTHONPATH=src/frontier_explorer:src/exploration_sim pytest src/*/test
 
 | Argument | Default | Meaning |
 |---|---|---|
-| `world` | `apartment` | `apartment`, `office`, `warehouse`, `rooms` |
+| `world` | `apartment` | `apartment`, `office`, `warehouse`, `rooms`, `intel`, `fr079` |
 | `seed` | `1` | Deterministic spawn pose (different seeds give different start rooms) |
-| `time_limit_s` | `900` | Simulated-time budget. The explorer plans its return against it. |
+| `time_limit_s` | `900` | Simulated-time budget. The explorer plans its return against it. `scripts/run_mission.sh` uses 1800 s for `intel` and `fr079`. |
 | `sim_rate` | `250` | Physics updates/s; 250 is real time, higher runs faster if the CPU allows |
 | `results_dir` | `/ws/results/<world>_seed<seed>_<stamp>` | Where the report is written |
 | `rviz`, `gui` | `false` | RViz and Gazebo client |
@@ -155,6 +170,48 @@ worlds match the generator.
 ```bash
 python -m exploration_sim.worldgen --out src/exploration_sim   # regenerate
 ```
+
+### Real Buildings
+
+Two worlds are rebuilt from laser logs that real robots recorded in real buildings. They
+are much larger than the generated worlds and have the clutter, odd angles and
+irregular rooms that generated floor plans lack.
+
+| World | Size | Building |
+|---|---|---|
+| `intel` | 31 × 31 m | Intel Research Lab, Seattle: ring corridor around a central block, many small offices |
+| `fr079` | 42 × 40 m | Building 079, University of Freiburg: long corridors meeting at an angle, offices along them |
+
+[`scripts/build_real_maps.sh`](scripts/build_real_maps.sh) produces them in three steps:
+
+1. Download the raw CARMEN log (`.clf`: laser scans plus wheel odometry). For Intel,
+   also download the benchmark's `.relations` file.
+2. Build an occupancy map and save it to [`real_maps/`](src/exploration_sim/real_maps):
+   - **FR079:** convert the log to a ROS 2 bag
+     ([`log_to_bag.py`](src/exploration_sim/exploration_sim/realmaps/log_to_bag.py), with
+     `/scan` and the `odom → base_link → laser` transforms) and replay it through
+     slam_toolbox.
+   - **Intel:** slam_toolbox did not produce a consistent map of this log with the
+     settings tried here (doubled corridor, misplaced rooms). Instead,
+     [`posegraph.py`](src/exploration_sim/exploration_sim/realmaps/posegraph.py)
+     corrects the odometry's heading drift and optimises a pose graph over the
+     benchmark's 2,984 hand-checked scan relations, 1,210 of them between scans more
+     than a minute apart (loop closures). The result is deterministic and takes
+     about 40 s.
+3. The world generator cleans the map into a closed floor plan
+   ([`import_map.py`](src/exploration_sim/exploration_sim/realmaps/import_map.py)) and
+   writes the Gazebo world and the ground-truth map from it, just as for the generated
+   worlds.
+
+```bash
+scripts/build_real_maps.sh intel fr079                         # steps 1–2, needs Docker
+python -m exploration_sim.worldgen --out src/exploration_sim   # step 3
+```
+
+The raw data comes from [Radish](http://radish.sourceforge.net/) via the
+[Freiburg SLAM benchmark](http://ais.informatik.uni-freiburg.de/slamevaluation/datasets.php)
+and is licensed CC BY. The derived maps and worlds are shared under the same terms. See
+[docs/DATA_SOURCES.md](docs/DATA_SOURCES.md) for the full attribution.
 
 ## The Explorer's Decision Making
 
