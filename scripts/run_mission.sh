@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Run one explore-and-return mission in a fresh Docker container.
 #   scripts/run_mission.sh <world> [seed] [time_limit_s]
+# The default time limit is 900 s, longer for the large real-building worlds.
+# MEM_LIMIT=3g caps the container's memory (default: no cap).
 # Results land in results/<world>_seed<seed>/ (report.yaml, coverage.png,
 # exploration.gif, slam_map.*), the full log in results/<world>_seed<seed>.log.
 # If the stack has not started exploring within STARTUP_TIMEOUT seconds
@@ -9,7 +11,11 @@ set -uo pipefail
 cd "$(dirname "$0")/.."
 WORLD=${1:-apartment}
 SEED=${2:-1}
-LIMIT=${3:-900}
+case "$WORLD" in
+  intel|fr079) DEFAULT_LIMIT=1800 ;;
+  *) DEFAULT_LIMIT=900 ;;
+esac
+LIMIT=${3:-$DEFAULT_LIMIT}
 OUT="${WORLD}_seed${SEED}"
 STARTUP_TIMEOUT=${STARTUP_TIMEOUT:-150}
 mkdir -p results
@@ -20,7 +26,7 @@ attempt() {
   # Earlier runs may have left root-owned files; delete them from inside a container.
   docker run --rm -v "$PWD/results:/ws/results" frontier-exploration:latest \
     rm -rf "/ws/results/${OUT}" > /dev/null 2>&1
-  docker run --rm --name "$name" --device /dev/dri \
+  docker run --rm --name "$name" --device /dev/dri ${MEM_LIMIT:+--memory="$MEM_LIMIT" --memory-swap="$MEM_LIMIT"} \
     -e ROS_DOMAIN_ID="${ROS_DOMAIN_ID:-42}" \
     -v "$PWD/src:/ws/src" -v "$PWD/results:/ws/results" \
     frontier-exploration:latest bash -c "
