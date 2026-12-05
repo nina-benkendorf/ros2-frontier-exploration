@@ -34,7 +34,15 @@ from .reachability import ReachabilityField, compute_reachability
 
 @dataclass
 class PlannerConfig:
+    # Clearance a goal and the path to it must have. Can be larger than Nav2's
+    # robot_radius so the robot is not sent through doors that are only just
+    # wide enough: SLAM noise of a few cm then closes them in Nav2's costmap
+    # behind the robot, and it is shut in (Intel seed 1, doorway with 0.25 m).
     robot_radius_m: float = 0.22
+    # Used instead when no goal is reachable with robot_radius_m: the robot
+    # stands in a narrow place, or everything left lies behind a narrow
+    # passage. Then the robot may use passages Nav2 itself accepts.
+    fallback_radius_m: "float | None" = None
     comfort_clearance_m: float = 0.5
     wall_penalty: float = 2.0
     min_frontier_length_m: float = 0.3
@@ -66,6 +74,7 @@ class PlanResult:
     reachability: ReachabilityField
     frontier_cells: np.ndarray = field(repr=False)
     unreachable_frontiers: int = 0
+    radius_m: float = 0.0  # clearance the candidates were planned with
 
     @property
     def best(self) -> "Candidate | None":
@@ -92,10 +101,18 @@ class ExplorationPlanner:
         now: float = 0.0,
     ) -> PlanResult:
         cfg = self.config
+        result = self._plan_with(cfg.robot_radius_m, grid, robot_xy, robot_yaw, blacklist, now)
+        if (not result.candidates and cfg.fallback_radius_m is not None
+                and cfg.fallback_radius_m < cfg.robot_radius_m):
+            result = self._plan_with(cfg.fallback_radius_m, grid, robot_xy, robot_yaw, blacklist, now)
+        return result
+
+    def _plan_with(self, radius_m, grid, robot_xy, robot_yaw, blacklist, now) -> PlanResult:
+        cfg = self.config
         reach = compute_reachability(
             grid,
             robot_xy,
-            robot_radius_m=cfg.robot_radius_m,
+            robot_radius_m=radius_m,
             comfort_clearance_m=cfg.comfort_clearance_m,
             wall_penalty=cfg.wall_penalty,
         )
@@ -108,7 +125,7 @@ class ExplorationPlanner:
         reach_mask = reach.reachable
         candidates: list[Candidate] = []
         unreachable = 0
-        neighbourhood = max(1, int(round(cfg.robot_radius_m / grid.resolution)) + 2)
+        neighbourhood = max(1, int(round(radius_m / grid.resolution)) + 2)
         for frontier in frontiers:
             options = self._viewpoint_cells(frontier, reach_mask, neighbourhood)
             if options.size == 0:
@@ -132,7 +149,7 @@ class ExplorationPlanner:
                 candidates.append(best)
 
         candidates.sort(key=lambda c: c.utility, reverse=True)
-        return PlanResult(candidates, frontiers, reach, frontier_mask(grid), unreachable)
+        return PlanResult(candidates, frontiers, reach, frontier_mask(grid), unreachable, radius_m)
 
     def _viewpoint_cells(self, frontier: Frontier, reachable: np.ndarray, radius: int) -> np.ndarray:
         """Up to ``viewpoints_per_frontier`` reachable cells near the frontier."""

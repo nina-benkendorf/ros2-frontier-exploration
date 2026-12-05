@@ -1,7 +1,13 @@
 frontier_explorer:
   ros__parameters:
     planning_period_s: 1.0
-    robot_radius_m: 0.25
+    # Goals and the paths to them need 0.30 m clearance, 5 cm more than Nav2's
+    # robot_radius (nav2.yaml). A door with exactly 0.25 m opens and closes in
+    # Nav2's costmap with SLAM noise and shut the robot in (Intel seed 1).
+    robot_radius_m: 0.30
+    # Used when no goal is reachable with 0.30 m: then the robot may use
+    # passages that Nav2 itself accepts.
+    fallback_radius_m: 0.25
     comfort_clearance_m: 0.5
     min_frontier_length_m: 0.3
     gain_range_m: 4.0
@@ -14,3 +20,16 @@ frontier_explorer:
     return_reserve_s: 45.0
     home_tolerance_m: 0.15
     stuck_timeout_s: 20.0
+    # Wedged next to a wall: Nav2 refuses every move when its costmap says the
+    # footprint touches an obstacle. Then the explorer moves the robot itself,
+    # slowly and checked against the laser (core/escape.py).
+    escape_enabled: true
+    escape_max_steps: 8
+    escape_speed_mps: 0.05
+    escape_turn_speed_rps: 0.3
+    laser_x_m: 0.08
+    # Failed goals are not blacklisted while the footprint is closer than this
+    # to a laser point (at most 6 times per spot, 2 times per goal).
+    wedged_clearance_m: 0.05
+    wedge_excuses_per_spot: 6
+    wedge_excuses_per_goal: 2

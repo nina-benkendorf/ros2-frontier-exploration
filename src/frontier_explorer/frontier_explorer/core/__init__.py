@@ -10,6 +10,7 @@ from .reachability import ReachabilityField, compute_reachability
 from .information_gain import RayCaster
 from .blacklist import GoalBlacklist
 from .budget import ReturnBudget
+from .escape import EscapeConfig, EscapePlanner, Motion, WedgeExcuses
 from .planner import Candidate, ExplorationPlanner, PlannerConfig, PlanResult
 
 __all__ = [
@@ -22,6 +23,10 @@ __all__ = [
     "RayCaster",
     "GoalBlacklist",
     "ReturnBudget",
+    "EscapeConfig",
+    "EscapePlanner",
+    "Motion",
+    "WedgeExcuses",
     "Candidate",
     "ExplorationPlanner",
     "PlannerConfig",
