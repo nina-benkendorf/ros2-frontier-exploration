@@ -11,7 +11,8 @@ ground-truth pose) and turns a run into a report:
 
 The run ends when the robot calls ``/mission/complete`` or the time limit
 expires. Outputs go to ``results_dir``: ``report.yaml``, ``coverage.png``
-(ground truth, covered/missed area, trajectory) and the final SLAM map.
+(ground truth, covered/missed area, trajectory), ``coverage_data.npz`` (the data
+to redraw that figure, see ``coverage_plot``) and the final SLAM map.
 """
 
 from __future__ import annotations
@@ -32,6 +33,7 @@ from ros_gz_interfaces.msg import Contacts
 from std_srvs.srv import Trigger
 
 from .animation import Frame, render_gif
+from .coverage_plot import plot_coverage, save_coverage_data, title_for
 from .scoring import GroundTruth, SlamSnapshot, coverage
 
 
@@ -178,39 +180,10 @@ class MissionEvaluator(Node):
         return report
 
     def _save_figure(self, seen: np.ndarray, report: dict) -> None:
-        import matplotlib
-
-        matplotlib.use("Agg")
-        import matplotlib.pyplot as plt
-        from matplotlib.patches import Patch
-
-        gt = self.gt
-        img = np.ones(gt.grid.shape + (3,))
-        img[gt.grid == 100] = (0.15, 0.15, 0.18)
-        img[gt.grid < 0] = (0.85, 0.85, 0.85)
-        img[self.region & ~seen] = (0.93, 0.45, 0.40)
-        img[seen] = (0.62, 0.85, 0.62)
-        h, w = gt.grid.shape
-        extent = [gt.origin[0], gt.origin[0] + w * gt.resolution, gt.origin[1], gt.origin[1] + h * gt.resolution]
-        fig, ax = plt.subplots(figsize=(8, 8 * h / w + 0.8))
-        ax.imshow(img, origin="lower", extent=extent, interpolation="nearest")
-        if self.trajectory:
-            t = np.asarray(self.trajectory)
-            ax.plot(t[:, 0], t[:, 1], color="#1f4e9c", lw=1.2, label="trajectory")
-            ax.plot(*t[-1], "o", color="#1f4e9c", ms=7, label="final pose")
-        ax.plot(self.spawn[0], self.spawn[1], "*", color="#d4a017", ms=16, mec="k", label="home (spawn)")
-        handles, _ = ax.get_legend_handles_labels()
-        handles += [Patch(color=(0.62, 0.85, 0.62), label="observed"), Patch(color=(0.93, 0.45, 0.40), label="missed")]
-        ax.legend(handles=handles, loc="upper right", fontsize=8, framealpha=0.9)
-        ax.set_title(
-            f"{report['world']} (seed {report['seed']}): coverage {report['coverage']:.1%}, "
-            f"{report['elapsed_s']:.0f} s, home error {report['distance_to_home_m']:.2f} m"
-        )
-        ax.set_xlabel("x [m]")
-        ax.set_ylabel("y [m]")
-        fig.tight_layout()
-        fig.savefig(self.results_dir / "coverage.png", dpi=110)
-        plt.close(fig)
+        save_coverage_data(self.results_dir / "coverage_data.npz", self.gt, self.region, seen,
+                           self.trajectory, self.spawn[:2])
+        plot_coverage(self.results_dir / "coverage.png", self.gt, self.region, seen,
+                      self.trajectory, self.spawn[:2], title_for(report))
 
     def _save_slam_map(self) -> None:
         if self.slam is None:
