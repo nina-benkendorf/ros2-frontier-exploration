@@ -184,3 +184,68 @@ def test_return_budget():
     assert not b.must_return(elapsed_s=100, home_path_m=10.0)   # needs 105 s
     assert b.must_return(elapsed_s=500, home_path_m=10.0)
     assert b.must_return(elapsed_s=430, home_path_m=float("inf"))
+
+
+# ------------------------------------------------- goal clearance + fallback
+def door_world(door_cells):
+    """Explored room (west) with a door to a small explored room (east) whose
+    far side is unknown. 5 cm cells."""
+    data = np.full((40, 70), -1, dtype=np.int16)
+    data[1:39, 1:55] = 0
+    data[:, 40] = 100
+    data[20 - door_cells // 2:20 - door_cells // 2 + door_cells, 40] = 0
+    data[0, :56] = data[39, :56] = 100
+    data[:, 0] = 100
+    data[:, 55] = 100
+    data[15:25, 55] = 0          # opening into unknown space east
+    return GridMap(data, 0.05, 0, 0)
+
+
+def test_goal_clearance_avoids_door_that_is_only_just_wide_enough():
+    g = door_world(door_cells=11)   # 0.55 m door: 0.30 m clearance at its centre
+    robot = (1.0, 1.0)
+    nav_like = ExplorationPlanner(PlannerConfig(robot_radius_m=0.27, comfort_clearance_m=0.5)).plan(g, robot, 0.0)
+    margin = ExplorationPlanner(PlannerConfig(robot_radius_m=0.32, comfort_clearance_m=0.5)).plan(g, robot, 0.0)
+    assert any(c.x > 2.05 for c in nav_like.candidates)
+    assert not any(c.x > 2.05 for c in margin.candidates)
+
+
+def corridor_world():
+    """Two rooms joined by a 3 m corridor, 0.55 m wide; unknown beyond the east room."""
+    data = np.full((40, 180), 100, dtype=np.int16)
+    data[1:39, 1:40] = 0                     # west room
+    data[15:26, 40:100] = 0                  # corridor, 11 cells: 0.30 m clearance
+    data[1:39, 100:130] = 0                  # east room
+    data[1:39, 130:] = -1                    # unknown beyond
+    return GridMap(data, 0.05, 0, 0)
+
+
+def test_fallback_radius_when_robot_stands_in_a_narrow_place():
+    g = corridor_world()
+    in_corridor = (3.5, 1.0)
+    strict = ExplorationPlanner(PlannerConfig(robot_radius_m=0.32, comfort_clearance_m=0.5))
+    assert strict.plan(g, in_corridor, 0.0).reachability.source_cell is None
+    fb = ExplorationPlanner(PlannerConfig(robot_radius_m=0.32, fallback_radius_m=0.27, comfort_clearance_m=0.5))
+    result = fb.plan(g, in_corridor, 0.0)
+    assert result.reachability.source_cell is not None and result.candidates
+
+
+def test_fallback_radius_when_all_goals_lie_behind_a_narrow_passage():
+    # Robot in the wide west room; the only frontier is beyond the corridor.
+    g = corridor_world()
+    strict = ExplorationPlanner(PlannerConfig(robot_radius_m=0.32, comfort_clearance_m=0.5))
+    assert not strict.plan(g, (1.0, 1.0), 0.0).candidates
+    fb = ExplorationPlanner(PlannerConfig(robot_radius_m=0.32, fallback_radius_m=0.27, comfort_clearance_m=0.5))
+    result = fb.plan(g, (1.0, 1.0), 0.0)
+    assert result.candidates and result.radius_m == 0.27
+
+
+def test_strict_radius_kept_while_it_has_goals():
+    data = door_world(door_cells=11).data.copy()
+    data[10:30, 0] = -1          # an opening in the west room too, so the strict radius has a goal
+    data = np.hstack([np.full((40, 20), -1, dtype=np.int16), data])   # unknown beyond it
+    g = GridMap(data, 0.05, -1.0, 0)
+    fb = ExplorationPlanner(PlannerConfig(robot_radius_m=0.32, fallback_radius_m=0.27, comfort_clearance_m=0.5))
+    result = fb.plan(g, (1.0, 1.0), 0.0)
+    assert result.radius_m == 0.32 and result.candidates
+    assert not any(c.x > 2.05 for c in result.candidates)

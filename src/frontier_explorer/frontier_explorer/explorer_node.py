@@ -5,6 +5,9 @@ Contract with the rest of the system:
 * subscribes ``/map`` (``nav_msgs/OccupancyGrid``, e.g. from slam_toolbox)
 * drives via the Nav2 ``navigate_to_pose``, ``backup`` and
   ``drive_on_heading`` actions
+* subscribes ``/scan`` and, only when Nav2 refuses every move because the
+  robot is wedged next to a wall, publishes small laser-checked escape moves
+  on ``/cmd_vel`` itself
 * calls a ``std_srvs/Trigger`` service (default ``/mission/complete``) once
   it is back home, so an external evaluator or a fleet manager knows the
   survey is finished
@@ -29,19 +32,21 @@ import numpy as np
 import rclpy
 from action_msgs.msg import GoalStatus
 from builtin_interfaces.msg import Duration as DurationMsg
-from geometry_msgs.msg import Point, PoseStamped, Quaternion
+from geometry_msgs.msg import Point, PoseStamped, Quaternion, Twist
 from nav2_msgs.action import BackUp, DriveOnHeading, NavigateToPose
 from nav_msgs.msg import OccupancyGrid
 from rclpy.action import ActionClient
 from rclpy.node import Node
-from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
+from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
 from rclpy.time import Time
+from sensor_msgs.msg import LaserScan
 from std_msgs.msg import ColorRGBA, String
 from std_srvs.srv import Trigger
 from tf2_ros import Buffer, TransformException, TransformListener
 from visualization_msgs.msg import Marker, MarkerArray
 
-from .core import ExplorationPlanner, GoalBlacklist, GridMap, PlannerConfig, ReturnBudget
+from .core import (EscapeConfig, EscapePlanner, ExplorationPlanner, GoalBlacklist, GridMap, PlannerConfig,
+                   ReturnBudget, WedgeExcuses)
 
 
 class State(Enum):
@@ -57,6 +62,10 @@ def yaw_to_quaternion(yaw: float) -> Quaternion:
 
 def quaternion_to_yaw(q) -> float:
     return math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
+
+
+def wrap_angle(a: float) -> float:
+    return math.atan2(math.sin(a), math.cos(a))
 
 
 class ExplorerNode(Node):
@@ -79,9 +88,14 @@ class ExplorerNode(Node):
         self.explore_bt = p("explore_behavior_tree", "").value
         self.home_bt = p("home_behavior_tree", "").value
         self.complete_service = p("complete_service", "/mission/complete").value
+        self.escape_enabled = bool(p("escape_enabled", True).value)
+        self.escape_max_steps = int(p("escape_max_steps", 8).value)
+        self.escape_speed_mps = float(p("escape_speed_mps", 0.05).value)
+        self.escape_turn_speed_rps = float(p("escape_turn_speed_rps", 0.3).value)
 
         cfg = PlannerConfig(
             robot_radius_m=float(p("robot_radius_m", 0.22).value),
+            fallback_radius_m=float(p("fallback_radius_m", 0.22).value),
             comfort_clearance_m=float(p("comfort_clearance_m", 0.5).value),
             wall_penalty=float(p("wall_penalty", 2.0).value),
             min_frontier_length_m=float(p("min_frontier_length_m", 0.3).value),
@@ -104,6 +118,15 @@ class ExplorerNode(Node):
             reserve_s=float(p("return_reserve_s", 45.0).value),
         )
 
+        self.escape = EscapePlanner(EscapeConfig(
+            laser_x_m=float(p("laser_x_m", 0.08).value),
+            wedged_clearance_m=float(p("wedged_clearance_m", 0.05).value),
+        ))
+        self.excuses = WedgeExcuses(
+            per_spot=int(p("wedge_excuses_per_spot", 6).value),
+            per_goal=int(p("wedge_excuses_per_goal", 2).value),
+        )
+
         self.tf_buffer = Buffer()
         self.tf_listener = TransformListener(self.tf_buffer, self)
         map_qos = QoSProfile(
@@ -115,6 +138,8 @@ class ExplorerNode(Node):
         self.nav_client = ActionClient(self, NavigateToPose, "navigate_to_pose")
         self.backup_client = ActionClient(self, BackUp, "backup")
         self.forward_client = ActionClient(self, DriveOnHeading, "drive_on_heading")
+        self.create_subscription(LaserScan, p("scan_topic", "/scan").value, self._on_scan, qos_profile_sensor_data)
+        self.cmd_pub = self.create_publisher(Twist, p("cmd_vel_topic", "/cmd_vel").value, 1)
         self.complete_client = self.create_client(Trigger, self.complete_service)
         self.marker_pub = self.create_publisher(MarkerArray, "~/markers", 1)
         self.status_pub = self.create_publisher(String, "~/status", 1)
@@ -136,10 +161,16 @@ class ExplorerNode(Node):
         self._empty_plans = 0
         self._visits: dict[tuple[int, int], int] = {}
         self._progress_anchor: Optional[tuple[float, float, Time]] = None
+        self._scan: Optional[LaserScan] = None
+        self._scan_t = -math.inf
+        self._esc: Optional[dict] = None  # running laser escape
+        self._narrow_mode = False
         self._stats = {"goals_sent": 0, "goals_succeeded": 0, "goals_failed": 0, "preemptions": 0,
-                       "backups": 0, "forward_escapes": 0, "plan_ms": 0.0}
+                       "backups": 0, "forward_escapes": 0, "laser_escapes": 0, "escape_moves": 0,
+                       "wedge_excuses": 0, "plan_ms": 0.0}
 
         self.create_timer(self.period_s, self._tick)
+        self.create_timer(0.05, self._escape_tick)
         self.get_logger().info("frontier_explorer ready, waiting for /map")
 
     # ================================================================ inputs
@@ -152,6 +183,32 @@ class ExplorerNode(Node):
             msg.info.origin.position.x,
             msg.info.origin.position.y,
         )
+
+    def _on_scan(self, msg: LaserScan) -> None:
+        self._scan = msg
+        self._scan_t = self._now_s()
+
+    def _scan_points(self, max_age_s: float = 1.0, after: float = -math.inf):
+        """Laser points near the robot (base_link frame), or None if no recent scan."""
+        if self._scan is None or self._now_s() - self._scan_t > max_age_s or self._scan_t < after:
+            return None
+        m = self._scan
+        return self.escape.points_from_scan(m.ranges, m.angle_min, m.angle_increment, m.range_min, m.range_max)
+
+    def _wedged_gap(self) -> Optional[float]:
+        """Gap [m] between footprint and the nearest laser point if the robot is wedged, else None."""
+        pts = self._scan_points()
+        if pts is None or not self.escape.is_wedged(pts):
+            return None
+        return self.escape.clearance(pts)
+
+    def _excuse(self, goal_xy) -> bool:
+        """Blame a failure on the robot's position (limited per spot and goal)."""
+        pose = self._robot_pose()
+        if pose is None or not self.excuses.allow((pose[0], pose[1]), goal_xy):
+            return False
+        self._stats["wedge_excuses"] += 1
+        return True
 
     def _lookup(self, target: str, source: str):
         try:
@@ -212,6 +269,13 @@ class ExplorerNode(Node):
         t0 = time.perf_counter()
         result = self.planner.plan(self.grid, (x, y), yaw, self.blacklist, self._now_s())
         self._stats["plan_ms"] = (time.perf_counter() - t0) * 1e3
+        narrow = result.radius_m < self.planner.config.robot_radius_m
+        if narrow != self._narrow_mode:
+            self._narrow_mode = narrow
+            self.get_logger().info(
+                f"goal clearance {result.radius_m:.2f} m"
+                + (" (no goal reachable with more, using narrow passages)" if narrow else "")
+            )
         self._publish_markers(result)
 
         home = self._home_pose()
@@ -255,6 +319,16 @@ class ExplorerNode(Node):
 
         choice = self.planner.choose(result, None)
         if choice is None:
+            gap = self._wedged_gap()
+            if gap is not None and self._excuse(None):
+                # Goals failed because the robot cannot move, not because the
+                # map is done: get free before deciding that.
+                self.get_logger().info(
+                    f"no goal left, but the robot is wedged ({gap * 100:.1f} cm gap): escaping first"
+                )
+                self._empty_plans = 0
+                self._backup()
+                return
             self._empty_plans += 1
             if self._empty_plans >= self.empty_plans_to_finish:
                 self.get_logger().info(
@@ -286,7 +360,11 @@ class ExplorerNode(Node):
             return False
         self.get_logger().warn("no progress towards goal, abandoning it")
         gx, gy = self._goal_xy
-        self.blacklist.add_failure(gx, gy, self._now_s())
+        gap = self._wedged_gap()
+        if gap is not None and self._excuse((gx, gy)):
+            self.get_logger().info(f"robot wedged ({gap * 100:.1f} cm gap): goal not blacklisted")
+        else:
+            self.blacklist.add_failure(gx, gy, self._now_s())
         self._cancel_goal()
         self._backup()
         return True
@@ -392,9 +470,13 @@ class ExplorerNode(Node):
         self._stats["goals_failed"] += 1
         self._consecutive_failures += 1
         self.get_logger().warn(f"{kind} goal ({gx:.2f}, {gy:.2f}) failed (status {status})")
+        gap = self._wedged_gap()
         if kind == "explore":
-            self.blacklist.add_failure(gx, gy, now)
-        if self._consecutive_failures >= 2 or kind == "home":
+            if gap is not None and self._excuse((gx, gy)):
+                self.get_logger().info(f"robot wedged ({gap * 100:.1f} cm gap): goal not blacklisted")
+            else:
+                self.blacklist.add_failure(gx, gy, now)
+        if gap is not None or self._consecutive_failures >= 2 or kind == "home":
             # Repeated failures are usually the robot wedged against something
             # rather than every goal being unreachable: free it first.
             self._backup()
@@ -455,10 +537,107 @@ class ExplorerNode(Node):
             handle.get_result_async().add_done_callback(done)
 
         def done(f):
-            self.get_logger().info(f"forward escape finished (status {f.result().status})")
-            self._recovering = False
+            status = f.result().status
+            self.get_logger().info(f"forward escape finished (status {status})")
+            if status == GoalStatus.STATUS_ABORTED:
+                # Nav2 refuses both directions: its costmap says the footprint
+                # already touches a wall. Check the laser and move ourselves.
+                self._start_laser_escape()
+            else:
+                self._recovering = False
 
         self.forward_client.send_goal_async(goal).add_done_callback(accepted)
+
+    # ---------------------------------------------------------- laser escape
+    def _odom_pose(self) -> Optional[tuple[float, float, float]]:
+        tf = self._lookup(self.odom_frame, self.base_frame)
+        if tf is None:
+            return None
+        t = tf.transform
+        return t.translation.x, t.translation.y, quaternion_to_yaw(t.rotation)
+
+    def _start_laser_escape(self) -> None:
+        if not self.escape_enabled or self._scan_points() is None:
+            self._recovering = False
+            return
+        self._stats["laser_escapes"] += 1
+        self._esc = {"steps": 0, "motion": None, "stopped_at": self._now_s()}
+
+    def _escape_tick(self) -> None:
+        if self._esc is None:
+            return
+        if self._esc["motion"] is None:
+            self._escape_next_move()
+        else:
+            self._escape_drive()
+
+    def _escape_next_move(self) -> None:
+        esc = self._esc
+        # Decide on a scan taken after the robot stopped.
+        pts = self._scan_points(max_age_s=0.5, after=esc["stopped_at"] + 0.1)
+        if pts is None:
+            if self._now_s() - esc["stopped_at"] > 3.0:
+                self._escape_end("no fresh laser scan")
+            return
+        gap = self.escape.clearance(pts)
+        if self.escape.is_free(pts):
+            self._escape_end(f"free after {esc['steps']} moves ({gap * 100:.1f} cm gap)")
+            return
+        if esc["steps"] >= self.escape_max_steps:
+            self._escape_end(f"still wedged after {esc['steps']} moves ({gap * 100:.1f} cm gap)")
+            return
+        motion = self.escape.best_motion(pts)
+        start = self._odom_pose()
+        if motion is None or start is None:
+            self._escape_end(f"no laser-safe move ({gap * 100:.1f} cm gap)")
+            return
+        self.get_logger().info(f"laser escape: {motion} ({gap * 100:.1f} cm gap)")
+        self._stats["escape_moves"] += 1
+        speed = self.escape_speed_mps if motion.kind == "drive" else self.escape_turn_speed_rps
+        esc.update(motion=motion, start=start, started_at=self._now_s(),
+                   floor=min(self.escape.config.min_clearance_m, gap),
+                   timeout=2.0 * abs(motion.amount) / speed + 2.0)
+
+    def _escape_drive(self) -> None:
+        esc = self._esc
+        motion = esc["motion"]
+        pose = self._odom_pose()
+        pts = self._scan_points(max_age_s=0.3)
+        if pose is None or pts is None:
+            self._escape_stop()
+            return
+        sx, sy, syaw = esc["start"]
+        sign = 1.0 if motion.amount > 0 else -1.0
+        if motion.kind == "drive":
+            progress = sign * ((pose[0] - sx) * math.cos(syaw) + (pose[1] - sy) * math.sin(syaw))
+            tolerance = 0.005
+        else:
+            progress = sign * wrap_angle(pose[2] - syaw)
+            tolerance = math.radians(1.0)
+        # 1 cm below the planned floor: laser noise is 1 cm.
+        unsafe = self.escape.clearance(pts) < esc["floor"] - 0.01
+        timed_out = self._now_s() - esc["started_at"] > esc["timeout"]
+        if progress >= abs(motion.amount) - tolerance or unsafe or timed_out:
+            if unsafe or timed_out:
+                self.get_logger().info(f"laser escape: move stopped ({'too close' if unsafe else 'timeout'})")
+            self._escape_stop()
+            return
+        cmd = Twist()
+        if motion.kind == "drive":
+            cmd.linear.x = sign * self.escape_speed_mps
+        else:
+            cmd.angular.z = sign * self.escape_turn_speed_rps
+        self.cmd_pub.publish(cmd)
+
+    def _escape_stop(self) -> None:
+        self.cmd_pub.publish(Twist())
+        self._esc.update(motion=None, steps=self._esc["steps"] + 1, stopped_at=self._now_s())
+
+    def _escape_end(self, reason: str) -> None:
+        self.cmd_pub.publish(Twist())
+        self.get_logger().info(f"laser escape: {reason}")
+        self._esc = None
+        self._recovering = False
 
     # ======================================================== introspection
     def _publish_status(self, pose, note: str = "") -> None:

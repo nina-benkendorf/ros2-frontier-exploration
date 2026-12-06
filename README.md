@@ -9,11 +9,11 @@ where it started**. No human help and no prior floor plan.
 
 This repository is a complete, reproducible ROS 2 Jazzy / Gazebo Harmonic stack for that
 mission. It includes generated indoor worlds, two real buildings rebuilt from public
-laser logs, a lidar robot, slam_toolbox,
-Nav2, an information-gain frontier explorer and a ground-truth referee that scores every
+laser logs, a lidar robot, slam_toolbox, Nav2, an information-gain frontier explorer and a ground-truth referee that scores every
 run.
 
-**Results:** 8/8 missions successful in the Gazebo simulation across four worlds, 99.9% mean floor coverage,
+**Results:** 38/38 missions successful in the Gazebo simulation: 8/8 in four generated worlds
+(99.9% mean floor coverage) and 30/30 in two real buildings (Intel 97.0%, FR079 98.5%), with
 ≤ 10 cm homing error and zero collisions ([details](#results)).
 
 | Generated world: `rooms` | Real building: Intel Research Lab |
@@ -23,7 +23,7 @@ run.
 <p align="center"><sub>Left: a floor plan made by the <a href="#worlds">world generator</a>. Right: a
 <a href="#real-buildings">real building</a> rebuilt from a public robot laser log. Green: floor
 area the robot has observed (scored against ground truth). Blue: driven path. Star: start and
-home. Both sped up; the Intel run takes 1633 s of simulated time.</sub></p>
+home. Both sped up; the Intel run takes 1641 s of simulated time.</sub></p>
 
 ## Implementation Details
 
@@ -37,13 +37,16 @@ home. Both sped up; the Intel run takes 1633 s of simulated time.</sub></p>
   known space, not the straight line, so it holds up in multi-room layouts.
 - **Fault tolerance**: stuck detection, a per-location goal blacklist with escalating
   radius and TTL, hysteresis against oscillating between goals, and recovery behaviours.
+  When the robot is wedged so close to a wall that Nav2 refuses every move, the explorer
+  frees it with its own small moves, checked against the raw laser points
+  ([details](#getting-out-of-tight-spots)).
 
 **SLAM and localization**
 - Online 2D **lidar SLAM** with slam_toolbox (graph-based, scan matching, loop
   closure). The robot builds its occupancy grid while it explores.
 - Home pose kept in the SLAM `map` frame, so loop closures correct it.
   **Odometry drift** does not affect it. In early tests the odometry origin drifted
-  0.3–0.4 m over a 90 m run, enough to miss the 0.3 m docking tolerance.
+  0.3–0.4 m over a 90 m run, enough to miss the 0.3 m success tolerance.
 - **TF2** frame handling throughout (`map → odom → base_link`).
 
 **Motion planning and navigation**
@@ -240,17 +243,26 @@ manoeuvre on failure. "Home" is the start pose in the SLAM `map` frame, and the 
 arrival check uses the SLAM-corrected pose. Once within that distance, the explorer calls
 `/mission/complete`.
 
-> **Lessons from debugging.** Early runs failed for two reasons:
-> 1. Regulated Pure Pursuit switches to "rotate to goal heading" whenever its carrot is
->    closer than the goal checker's xy tolerance. With `min_lookahead_dist` below that
->    tolerance, the robot spun in place forever. The config documents this.
-> 2. Treating the odometry origin as home looks right, because odometry starts at the
->    spawn point. But odometry drifts, so the robot reported 5 cm from home while really
->    being 40 cm away.
+### Getting out of tight spots
+
+Close to a wall, the robot's footprint can touch an occupied cell in Nav2's 5 cm obstacle
+map, and Nav2 then refuses every move. The explorer handles this in three ways:
+
+- **Laser-checked escape moves**
+  ([`core/escape.py`](src/frontier_explorer/frontier_explorer/core/escape.py)). When Nav2
+  refuses to move a wedged robot, the explorer drives it itself: short straight moves or
+  turns in place (5–20 cm, 10–35°, at 5 cm/s), each checked along its whole length against
+  the raw laser points so that no part of the footprint gets closer to anything. It stops
+  once the footprint is at least 5 cm from every laser point, where Nav2 accepts it again.
+- **No blame on the goal.** A goal that fails while the robot is wedged (footprint less
+  than 5 cm from a laser point) is not blacklisted and does not count towards "the map is
+  complete". This excuse is limited per spot and per goal.
+- **More room for goals.** Goals and the paths to them need 0.30 m clearance, 5 cm more
+  than Nav2. Only when nothing is reachable that way does the explorer fall back to 0.25 m.
 
 ## Results
 
-Reference machine for the times: a 4-core laptop with 8 GB of RAM.
+All times are simulated time. Each mission ran on 4 CPU cores with 3 GB of RAM.
 
 ### Generated worlds
 
@@ -263,16 +275,16 @@ WORLDS="apartment office warehouse rooms" scripts/benchmark.sh 1 2
 
 | World | Seed | Coverage | Home error [m] | Time [s] | Path [m] | Collisions | Success |
 |---|---|---|---|---|---|---|---|
-| apartment | 1 | 99.7% | 0.08 | 165 | 46.0 | 0 | yes |
-| apartment | 2 | 99.9% | 0.08 | 143 | 39.4 | 0 | yes |
-| office | 1 | 99.8% | 0.07 | 355 | 104.3 | 0 | yes |
-| office | 2 | 99.9% | 0.07 | 387 | 115.9 | 0 | yes |
-| rooms | 1 | 99.9% | 0.06 | 363 | 106.4 | 0 | yes |
-| rooms | 2 | 99.2% | 0.06 | 430 | 130.4 | 0 | yes |
-| warehouse | 1 | 99.9% | 0.09 | 281 | 85.8 | 0 | yes |
-| warehouse | 2 | 99.9% | 0.08 | 293 | 86.0 | 0 | yes |
+| apartment | 1 | 99.8% | 0.06 | 131 | 34.7 | 0 | yes |
+| apartment | 2 | 99.9% | 0.07 | 134 | 36.5 | 0 | yes |
+| office | 1 | 100.0% | 0.08 | 316 | 93.0 | 0 | yes |
+| office | 2 | 100.0% | 0.09 | 415 | 122.7 | 0 | yes |
+| rooms | 1 | 99.9% | 0.08 | 404 | 122.3 | 0 | yes |
+| rooms | 2 | 99.6% | 0.09 | 324 | 94.0 | 0 | yes |
+| warehouse | 1 | 100.0% | 0.07 | 285 | 87.2 | 0 | yes |
+| warehouse | 2 | 100.0% | 0.09 | 281 | 83.8 | 0 | yes |
 
-**8/8 successful**, mean coverage 99.8%, mean time 302 s
+**8/8 successful**, mean coverage 99.9%, mean time 286 s
 
 **Success** means that the mission finished before the time limit,
 coverage was at least 85% of the reachable floor area, and the robot ended within 0.3 m of
@@ -289,8 +301,8 @@ survey actually delivers.
 ### Real buildings
 
 The two [real buildings](#real-buildings) have a 1800 s budget. Each was run with three
-spawn seeds, five times per seed. Values are averages over the runs of a seed, with the
-range in brackets; failed runs are included:
+spawn seeds, five times per seed (the command below runs each seed once). Values are
+averages over the runs of a seed, with the range in brackets:
 
 ```bash
 WORLDS="intel fr079" scripts/benchmark.sh 1 2 3
@@ -298,30 +310,21 @@ WORLDS="intel fr079" scripts/benchmark.sh 1 2 3
 
 | World | Seed | Runs | Coverage | Time [s] | Collisions | Success |
 |---|---|---|---|---|---|---|
-| intel | 1 | 5 | 72.2% (35.4–98.3) | 1057 (330–1689) | 0 | 3/5 |
-| intel | 2 | 5 | 95.5% (92.3–97.3) | 1624 (1528–1684) | 0 | 5/5 |
-| intel | 3 | 5 | 97.3% (96.8–97.9) | 1608 (1549–1678) | 0 | 5/5 |
-| fr079 | 1 | 5 | 98.4% (97.7–98.9) | 849 (818–896) | 0 | 5/5 |
-| fr079 | 2 | 5 | 98.5% (97.9–98.8) | 883 (816–917) | 0 | 5/5 |
-| fr079 | 3 | 5 | 96.6% (90.9–98.5) | 894 (580–1153) | 0 | 5/5 |
+| intel | 1 | 5 | 96.5% (95.1–97.4) | 1655 (1563–1706) | 0 | 5/5 |
+| intel | 2 | 5 | 97.5% (95.7–98.8) | 1644 (1609–1683) | 0 | 5/5 |
+| intel | 3 | 5 | 97.2% (96.5–97.7) | 1619 (1528–1673) | 0 | 5/5 |
+| fr079 | 1 | 5 | 98.7% (98.2–99.0) | 947 (858–1108) | 0 | 5/5 |
+| fr079 | 2 | 5 | 98.5% (98.3–98.8) | 902 (818–977) | 0 | 5/5 |
+| fr079 | 3 | 5 | 98.3% (97.9–98.6) | 938 (804–1193) | 0 | 5/5 |
 
-**28/30 successful**, zero collisions, home error 0.06–0.26 m in the successful runs.
-Mean over the successful runs: Intel 96.3% coverage in 1599 s (13 runs), FR079 97.8% in
-875 s (15 runs).
+**30/30 successful**, zero collisions, home error 0.06–0.10 m. Mean: Intel 97.0% coverage
+in 1639 s, FR079 98.5% in 929 s. Intel runs use most of the 1800 s budget: the explorer
+starts the return when the remaining time requires it, not because the map is finished.
 
-**The two failures** (Intel seed 1, at 37.1% and 35.4%) both happened at the same doorway.
-The robot drove too close to the door frame and got stuck there. It did not touch the wall
-(0 collisions), but its corner came within about 1 cm of it: 0.23 m from the robot's
-centre, below the planner's 0.25 m clearance. Nav2 checks every move against its
-obstacle map, and from this spot every path, back-up and forward move counted as a
-collision, so Nav2 refused all of them and the robot never moved again. Each new goal
-therefore failed at once and was blacklisted. Once every goal was blacklisted, the
-explorer took the map as complete and tried to drive home, which failed for the same
-reason. One FR079 run (seed 3, 90.9%) had the same run of failed goals and stopped
-exploring early, but could still drive home.
-
-A fix is in progress on the `wedge-escape` branch and will follow soon (see
-[Limitations and Next Steps](#limitations-and-next-steps)).
+An earlier version failed 2 of 30 runs (Intel seed 1, at 37.1% and 35.4%): the robot got
+wedged at a doorway and never moved again. The [escape moves](#getting-out-of-tight-spots)
+fixed this. In the runs above the robot was wedged in most Intel runs and in a few FR079
+runs; it was usually freed in one or two moves, and no run stopped early.
 
 | intel | fr079 |
 |---|---|
@@ -329,14 +332,11 @@ A fix is in progress on the `wedge-escape` branch and will follow soon (see
 
 ## Limitations and Next Steps
 
-- **Getting out of tight spots** (next, on branch `wedge-escape`): the robot can get stuck
-  close to a wall where Nav2's collision check refuses every move. This caused both
-  failed [real-building runs](#real-buildings-1). Two fixes are planned:
-  - An escape move of the explorer's own. It drives the robot a few centimetres straight
-    away from the nearest laser point, checking the laser itself, when Nav2 refuses to
-    move.
-  - Goals that fail only because the robot is stuck are no longer blacklisted, and they
-    no longer count towards "the map is complete".
+- **Goals refused near walls.** Nav2 sometimes refuses every goal while the laser still
+  shows several centimetres of space, so neither the escape move nor the wedge check
+  applies. These phases end on their own (at most about a minute so far), but the goals that
+  fail meanwhile are blacklisted. Matching the wedge check to Nav2's own costmap would
+  close this gap.
 - Information gain assumes unknown space is transparent. That is optimistic for
   frontiers that open into closets. Learning a prior over room shapes, or using a
   map-completion network, would sharpen it.
